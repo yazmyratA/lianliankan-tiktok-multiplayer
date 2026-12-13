@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="tk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lianliankan Live Multiplayer</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #121212;
+            color: white;
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+        }
+        #login-screen {
+            margin-top: 100px;
+            background: #1e1e2e;
+            padding: 30px;
+            border-radius: 12px;
+            text-align: center;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+        }
+        input {
+            padding: 10px;
+            font-size: 16px;
+            border-radius: 6px;
+            border: none;
+            margin-right: 10px;
+        }
+        button {
+            padding: 10px 20px;
+            font-size: 16px;
+            background: #fe2c55;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+        button:hover { background: #d91b42; }
+        #game-container {
+            display: none;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 20px;
+            padding: 20px;
+            max-width: 1200px;
+        }
+        .board-wrapper {
+            position: relative;
+            background: #1e1e2e;
+            padding: 10px;
+            border-radius: 12px;
+            box-shadow: 0 0 25px rgba(37, 244, 238, 0.2);
+        }
+        #board {
+            display: grid;
+            grid-template-columns: repeat(14, 46px);
+            grid-template-rows: repeat(10, 46px);
+            gap: 3px;
+        }
+        .cell {
+            width: 46px;
+            height: 46px;
+            background: #2b2b40;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 26px;
+            cursor: pointer;
+            user-select: none;
+            transition: transform 0.1s, background 0.2s;
+        }
+        .cell.empty {
+            background: transparent;
+            cursor: default;
+        }
+        .cell.selected {
+            background: #25f4ee;
+            transform: scale(1.08);
+            box-shadow: 0 0 10px #25f4ee;
+        }
+        #line-canvas {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            pointer-events: none;
+        }
+        .sidebar {
+            width: 260px;
+            background: #1e1e2e;
+            padding: 15px;
+            border-radius: 12px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+        h3 { margin-top: 0; color: #25f4ee; border-bottom: 1px solid #333; padding-bottom: 8px; }
+        #leaderboard { list-style: none; padding: 0; margin: 0; }
+        #leaderboard li {
+            display: flex;
+            justify-content: space-between;
+            padding: 8px 5px;
+            border-bottom: 1px solid #2a2a3d;
+            font-size: 15px;
+        }
+        #log {
+            font-size: 13px;
+            color: #aaa;
+            height: 120px;
+            overflow-y: auto;
+            margin-top: 15px;
+            background: #151520;
+            padding: 8px;
+            border-radius: 6px;
+        }
+        @media (max-width: 768px) {
+            #board {
+                grid-template-columns: repeat(14, 24px);
+                grid-template-rows: repeat(10, 24px);
+                gap: 2px;
+            }
+            .cell { width: 24px; height: 24px; font-size: 15px; border-radius: 4px; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="login-screen">
+        <h2>💎 Lianliankan Live</h2>
+        <p>Oýna goşulmak üçin adyňyzy ýazyň:</p>
+        <input type="text" id="username" placeholder="TikTok adyňyz..." maxlength="15">
+        <button onclick="joinGame()">Oýna başla</button>
+    </div>
+
+    <div id="game-container">
+        <div class="board-wrapper">
+            <div id="board"></div>
+            <canvas id="line-canvas"></canvas>
+        </div>
+
+        <div class="sidebar">
+            <div>
+                <h3>🏆 Reýting (Top Oýunçylar)</h3>
+                <ul id="leaderboard"></ul>
+                <div id="log"></div>
+            </div>
+            <button onclick="socket.emit('resetBoard')" style="margin-top: 15px; background: #444;">Tagtany täzele</button>
+        </div>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        const socket = io();
+        let boardData = [];
+        let selected = null;
+
+        function joinGame() {
+            const name = document.getElementById('username').value.trim();
+            if (!name) return alert("Adyňyzy ýazyň!");
+            document.getElementById('login-screen').style.display = 'none';
+            document.getElementById('game-container').style.display = 'flex';
+            socket.emit('join', name);
+        }
+
+        socket.on('init', ({ board, players }) => {
+            boardData = board;
+            renderBoard();
+            updateLeaderboard(players);
+        });
+
+        socket.on('newRound', ({ board }) => {
+            boardData = board;
+            selected = null;
+            renderBoard();
+            addLog("🔄 Täze raund başlady!");
+        });
+
+        socket.on('playersUpdate', (players) => {
+            updateLeaderboard(players);
+        });
+
+        socket.on('matched', ({ p1, p2, path, player, icon, players }) => {
+            drawPath(path);
+            boardData[p1.r][p1.c] = null;
+            boardData[p2.r][p2.c] = null;
+            selected = null;
+            setTimeout(() => {
+                renderBoard();
+                clearCanvas();
+            }, 250);
+            updateLeaderboard(players);
+            addLog(`✨ <b>${player}</b> iki sany ${icon} pozdy (+10)`);
+        });
+
+        function renderBoard() {
+            const boardEl = document.getElementById('board');
+            boardEl.innerHTML = '';
+            for (let r = 0; r < boardData.length; r++) {
+                for (let c = 0; c < boardData[r].length; c++) {
+                    const cell = document.createElement('div');
+                    const val = boardData[r][c];
+                    cell.className = 'cell' + (val ? '' : ' empty');
+                    if (selected && selected.r === r && selected.c === c) {
+                        cell.classList.add('selected');
+                    }
+                    cell.textContent = val || '';
+                    if (val) {
+                        cell.onclick = () => handleCellClick(r, c);
+                    }
+                    boardEl.appendChild(cell);
+                }
+            }
+        }
+
+        function handleCellClick(r, c) {
+            if (!selected) {
+                selected = { r, c };
+                renderBoard();
+            } else if (selected.r === r && selected.c === c) {
+                selected = null;
+                renderBoard();
+            } else {
+                if (boardData[selected.r][selected.c] === boardData[r][c]) {
+                    socket.emit('matchAttempt', { p1: selected, p2: { r, c } });
+                }
+                selected = { r, c };
+                renderBoard();
+            }
+        }
+
+        function drawPath(path) {
+            const boardEl = document.getElementById('board');
+            const canvas = document.getElementById('line-canvas');
+            canvas.width = boardEl.offsetWidth;
+            canvas.height = boardEl.offsetHeight;
+            const ctx = canvas.getContext('2d');
+
+            const cellW = canvas.width / 14;
+            const cellH = canvas.height / 10;
+
+            ctx.strokeStyle = '#25f4ee';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+
+            path.forEach(([r, c], idx) => {
+                const x = c * cellW + cellW / 2;
+                const y = r * cellH + cellH / 2;
+                if (idx === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            });
+            ctx.stroke();
+        }
+
+        function clearCanvas() {
+            const canvas = document.getElementById('line-canvas');
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+
+        function updateLeaderboard(players) {
+            const list = document.getElementById('leaderboard');
+            const sorted = Object.values(players).sort((a, b) => b.score - a.score);
+            list.innerHTML = sorted.map((p, i) => 
+                `<li><span>${i + 1}. ${p.name}</span> <b>${p.score} bal</b></li>`
+            ).join('');
+        }
+
+        function addLog(msg) {
+            const log = document.getElementById('log');
+            log.innerHTML = `<div>${msg}</div>` + log.innerHTML;
+        }
+    </script>
+</body>
+</html>
